@@ -88,6 +88,11 @@ async def execute_send(request: Request):
         result = await db.execute(select(User).where(User.id == session["user_id"]))
         user = result.scalar_one_or_none()
 
+    if not user:
+        response.say("Account not found. ... Please call again.", voice="Polly.Matthew")
+        response.hangup()
+        return twiml_response(response)
+
     try:
         nunchuk = NunchukService(user.nunchuk_wallet_id, user.agent_key_xfp)
 

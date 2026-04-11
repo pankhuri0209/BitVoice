@@ -1,7 +1,10 @@
 import hashlib
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import bcrypt
+
+_MAX_ATTEMPTS = 3
+_LOCKOUT_MINUTES = 30
 
 
 def hash_pin(pin: str) -> str:
@@ -22,3 +25,18 @@ def hash_phone(phone: str) -> str:
 def check_lockout(user) -> bool:
     """Return True if the account is currently locked."""
     return bool(user.locked_until and user.locked_until > datetime.utcnow())
+
+
+async def increment_failed(user, db) -> None:
+    """Increment the failed PIN counter and lock the account after _MAX_ATTEMPTS."""
+    user.failed_pin_attempts = (user.failed_pin_attempts or 0) + 1
+    if user.failed_pin_attempts >= _MAX_ATTEMPTS:
+        user.locked_until = datetime.utcnow() + timedelta(minutes=_LOCKOUT_MINUTES)
+    await db.commit()
+
+
+async def reset_failed(user, db) -> None:
+    """Clear the failed PIN counter and any active lockout."""
+    user.failed_pin_attempts = 0
+    user.locked_until = None
+    await db.commit()

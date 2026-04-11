@@ -6,7 +6,6 @@ POST /voice/verify-pin  — verify PIN, apply lockout on repeated failure
 """
 
 import logging
-from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import select
@@ -14,16 +13,20 @@ from twilio.twiml.voice_response import Gather, VoiceResponse
 
 from database import async_session
 from models import User
-from security.pin import check_lockout, verify_pin
+from security.pin import (
+    _MAX_ATTEMPTS,
+    _LOCKOUT_MINUTES,
+    check_lockout,
+    increment_failed,
+    reset_failed,
+    verify_pin,
+)
 from security.twilio_validator import validate_twilio_webhook
 from session_store import get_session
 from utils import twiml_response
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
-
-_MAX_ATTEMPTS = 3
-_LOCKOUT_MINUTES = 30
 
 
 @router.post("/gather-pin", dependencies=[Depends(validate_twilio_webhook)])
@@ -80,17 +83,13 @@ async def verify_pin_route(request: Request):
 
         if verify_pin(digits, user.pin_hash):
             # ── Correct PIN ───────────────────────────────────────────────────
-            user.failed_pin_attempts = 0
-            user.locked_until = None
-            await db.commit()
+            await reset_failed(user, db)
             response.redirect("/voice/main-menu")
         else:
             # ── Wrong PIN ─────────────────────────────────────────────────────
-            user.failed_pin_attempts = (user.failed_pin_attempts or 0) + 1
+            await increment_failed(user, db)
 
-            if user.failed_pin_attempts >= _MAX_ATTEMPTS:
-                user.locked_until = datetime.utcnow() + timedelta(minutes=_LOCKOUT_MINUTES)
-                await db.commit()
+            if check_lockout(user):
                 response.say(
                     f"Too many wrong attempts. ... "
                     f"Account locked for {_LOCKOUT_MINUTES} minutes.",
@@ -99,7 +98,6 @@ async def verify_pin_route(request: Request):
                 response.hangup()
             else:
                 remaining = _MAX_ATTEMPTS - user.failed_pin_attempts
-                await db.commit()
                 response.say(
                     f"Wrong PIN. ... {remaining} attempts remaining.",
                     voice="Polly.Matthew",

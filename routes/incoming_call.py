@@ -54,18 +54,13 @@ async def incoming_call(request: Request):
         response.hangup()
         return twiml_response(response)
 
-    # ── Waiting for user to accept Nunchuk invite ─────────────────────────────
-    if user.wallet_status == "pending_invite":
-        response.say(
-            "Your wallet setup is not complete. ... "
-            "Please accept the invite in your Nunchuk app, then call back.",
-            voice="Polly.Matthew",
-        )
-        response.hangup()
-        return twiml_response(response)
-
-    # ── User accepted invite; try to finalise into a live wallet ──────────────
-    if user.wallet_status == "pending_finalize":
+    # ── Waiting for user to accept Nunchuk invite (or already accepted) ────────
+    # Both "pending_invite" and "pending_finalize" attempt the same check:
+    # if all key slots are filled the sandbox can be finalised into a live wallet.
+    # "pending_finalize" is kept as a valid status for wallets seeded directly,
+    # but the registration flow lands users in "pending_invite" and we must
+    # detect acceptance here rather than requiring a manual status update.
+    if user.wallet_status in ("pending_invite", "pending_finalize"):
         try:
             ready = await check_sandbox_ready(user.nunchuk_sandbox_id)
             if ready:
@@ -77,10 +72,13 @@ async def incoming_call(request: Request):
                     u.wallet_status = "active"
                     await db.commit()
                 logger.info("Wallet finalised for %s → %s", phone_hash[:8], wallet_id)
+                # Fall through to PIN auth below with the now-active wallet.
             else:
+                # User hasn't accepted the Nunchuk invite yet.
                 response.say(
-                    "Still waiting for you to accept the wallet invite. ... "
-                    "Please check your email and Nunchuk app, then call back.",
+                    "Your wallet is not ready yet. ... "
+                    "Please check your email and accept the wallet invite in the Nunchuk app, "
+                    "then call back.",
                     voice="Polly.Matthew",
                 )
                 response.hangup()
@@ -88,7 +86,7 @@ async def incoming_call(request: Request):
         except NunchukError:
             logger.exception("Error finalising wallet for %s", phone_hash[:8])
             response.say(
-                "Something went wrong. ... Please try again later.",
+                "Something went wrong setting up your wallet. ... Please try again later.",
                 voice="Polly.Matthew",
             )
             response.hangup()

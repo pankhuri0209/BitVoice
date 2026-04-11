@@ -24,7 +24,7 @@ class NunchukError(Exception):
 # Low-level CLI runner
 # ---------------------------------------------------------------------------
 
-async def _run_cli(args: list[str]) -> dict:
+async def run_cli(args: list[str]) -> dict:
     """Run a nunchuk CLI command with --json and return parsed output."""
     cmd = ["nunchuk", *args, "--json"]
     logger.debug("nunchuk cmd: %s", " ".join(cmd))
@@ -57,7 +57,7 @@ class NunchukService:
 
     async def get_balance(self) -> dict:
         """Return confirmed and unconfirmed balances in satoshis."""
-        data = await _run_cli(["wallet", "get", self.wallet_id])
+        data = await run_cli(["wallet", "get", self.wallet_id])
         return {
             "confirmed_sats": int(data.get("confirmedBalance", data.get("confirmed_sats", 0))),
             "unconfirmed_sats": int(data.get("unconfirmedBalance", data.get("unconfirmed_sats", 0))),
@@ -65,7 +65,7 @@ class NunchukService:
 
     async def get_receive_address(self) -> str:
         """Return a fresh Bitcoin receive address for this wallet."""
-        data = await _run_cli(["wallet", "address", "get", self.wallet_id])
+        data = await run_cli(["wallet", "address", "get", self.wallet_id])
         return data.get("address", data.get("addr", ""))
 
     async def convert_currency(self, amount: float, from_cur: str, to_cur: str) -> float:
@@ -75,7 +75,7 @@ class NunchukService:
             await svc.convert_currency(10.0, "USD", "sat")  → 15432.0
             await svc.convert_currency(15432, "sat", "USD") → 10.0
         """
-        data = await _run_cli(["currency", "convert", str(amount), from_cur, to_cur])
+        data = await run_cli(["currency", "convert", str(amount), from_cur, to_cur])
         return float(data.get("amount", data.get("result", 0.0)))
 
     async def send_bitcoin(self, to_address: str, amount_sats: int) -> dict:
@@ -90,7 +90,7 @@ class NunchukService:
         tx_id = ""
         try:
             # Step 1 — create the unsigned PSBT
-            create_data = await _run_cli([
+            create_data = await run_cli([
                 "tx", "create",
                 "--wallet", self.wallet_id,
                 "--to", to_address,
@@ -99,7 +99,7 @@ class NunchukService:
             tx_id = create_data.get("txId", create_data.get("id", ""))
 
             # Step 2 — sign with the agent key
-            await _run_cli([
+            await run_cli([
                 "tx", "sign",
                 "--wallet", self.wallet_id,
                 "--tx-id", tx_id,
@@ -107,7 +107,7 @@ class NunchukService:
             ])
 
             # Step 3 — broadcast to the network
-            broadcast_data = await _run_cli([
+            broadcast_data = await run_cli([
                 "tx", "broadcast",
                 "--wallet", self.wallet_id,
                 "--tx-id", tx_id,
@@ -132,7 +132,7 @@ class NunchukService:
 
     async def list_transactions(self, limit: int = 5) -> list:
         """Return the most recent `limit` transactions from the wallet."""
-        data = await _run_cli(["tx", "list", "--wallet", self.wallet_id])
+        data = await run_cli(["tx", "list", "--wallet", self.wallet_id])
         txns = data if isinstance(data, list) else data.get("transactions", [])
         return txns[:limit]
 
@@ -158,11 +158,11 @@ async def create_user_wallet(user_email: str) -> dict:
     suffix = "".join(random.choices(string.ascii_lowercase + string.digits, k=6))
 
     # 1. Generate agent signing key
-    key_data = await _run_cli(["key", "generate", "--name", f"bitvoice-agent-{suffix}"])
+    key_data = await run_cli(["key", "generate", "--name", f"bitvoice-agent-{suffix}"])
     agent_xfp = key_data.get("masterFingerprint", key_data.get("xfp", ""))
 
     # 2. Create sandbox (multisig template)
-    sandbox_data = await _run_cli([
+    sandbox_data = await run_cli([
         "sandbox", "create",
         "--name", "BitVoice Wallet",
         "--m", "2",
@@ -171,17 +171,17 @@ async def create_user_wallet(user_email: str) -> dict:
     sandbox_id = sandbox_data.get("id", sandbox_data.get("sandboxId", ""))
 
     # 3. Enable the Nunchuk platform key as a co-signer
-    await _run_cli(["sandbox", "platform-key", "enable", sandbox_id])
+    await run_cli(["sandbox", "platform-key", "enable", sandbox_id])
 
     # 4. Slot 0 = agent key (signs automatically within policy)
-    await _run_cli([
+    await run_cli([
         "sandbox", "add-key", sandbox_id,
         "--slot", "0",
         "--fingerprint", agent_xfp,
     ])
 
     # 5. Auto-broadcast up to $50 USD per day; larger txs need Nunchuk app approval
-    await _run_cli([
+    await run_cli([
         "sandbox", "platform-key", "set-policy", sandbox_id,
         "--auto-broadcast",
         "--limit-amount", "50",
@@ -190,7 +190,7 @@ async def create_user_wallet(user_email: str) -> dict:
     ])
 
     # 6. Invite user by email (they accept in the Nunchuk mobile app)
-    await _run_cli(["invitation", "send", sandbox_id, user_email])
+    await run_cli(["invitation", "send", sandbox_id, user_email])
 
     return {
         "sandbox_id": sandbox_id,
@@ -202,7 +202,7 @@ async def create_user_wallet(user_email: str) -> dict:
 async def check_sandbox_ready(sandbox_id: str) -> bool:
     """Return True when all key slots in the sandbox are filled (user accepted invite)."""
     try:
-        data = await _run_cli(["sandbox", "get", sandbox_id])
+        data = await run_cli(["sandbox", "get", sandbox_id])
         keys = data.get("keys", [])
         total_slots = int(data.get("n", 3))
         filled = sum(1 for k in keys if k.get("fingerprint") or k.get("xfp"))
@@ -213,5 +213,5 @@ async def check_sandbox_ready(sandbox_id: str) -> bool:
 
 async def finalize_wallet(sandbox_id: str) -> str:
     """Finalize the sandbox into a live wallet. Returns the wallet_id."""
-    data = await _run_cli(["sandbox", "finalize", sandbox_id])
+    data = await run_cli(["sandbox", "finalize", sandbox_id])
     return data.get("id", data.get("walletId", ""))
