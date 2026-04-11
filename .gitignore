@@ -1,0 +1,18 @@
+# Environment variables — never commit real credentials
+.env
+
+# Database
+*.db
+*.db-shm
+*.db-wal
+
+# Python
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.Python
+
+# Temp files
+*.log
+/tmp/
